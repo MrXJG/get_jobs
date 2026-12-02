@@ -8,6 +8,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.Map;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * @author loks666
@@ -59,9 +61,6 @@ public class Bot {
     }
 
     public void sendMessageByTimeInstance(String message) {
-        if (!isSend) {
-            return;
-        }
         String currentTime = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date());
         String formattedMessage = String.format("%s %s", currentTime, message);
         sendMessageInstance(formattedMessage);
@@ -77,9 +76,22 @@ public class Bot {
     }
 
     public void sendMessageInstance(String message) {
-        if (!isSend) {
+        String provider = configService.getConfigValue("BOT_PROVIDER");
+        if ("bark".equals(provider)) {
+            String enabled = configService.getConfigValue("BOT_IS_SEND");
+            if ("1".equals(enabled) || "true".equalsIgnoreCase(enabled)) {
+                try {
+                    sendBark(message);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } catch (Exception e) {
+                    log.warn("Bark push failed ({})", e.getClass().getSimpleName());
+                }
+            }
             return;
         }
+        reloadConfig();
+        if (!isSend) return;
         if (hookUrl == null || hookUrl.isBlank()) {
             log.warn("HOOK_URL 未设置，无法推送消息。");
             return;
@@ -99,6 +111,30 @@ public class Bot {
 
     public static void main(String[] args) {
         // 本地测试请确保 Spring 容器已初始化并注入 ConfigService。
+    }
+
+    private final ObjectMapper barkJson = new ObjectMapper();
+    private final java.net.http.HttpClient barkHttp = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(5)).build();
+
+    public void sendBark(String message) throws Exception {
+        var config = configService.getAllConfigsAsMap();
+        var address = config.getOrDefault("BARK_SERVER_URL", "").strip();
+        var key = config.getOrDefault("BARK_DEVICE_KEY", "").strip();
+        var base = java.net.URI.create(address);
+        if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost() == null || base.getRawUserInfo() != null
+                || base.getRawQuery() != null || base.getRawFragment() != null || key.isEmpty()) {
+            throw new IllegalArgumentException("Invalid Bark configuration");
+        }
+        var endpoint = java.net.URI.create(address.replaceAll("/+$", "") + "/push");
+        var body = barkJson.writeValueAsString(Map.of("device_key", key, "title", "GetJobs", "body", message));
+        var request = java.net.http.HttpRequest.newBuilder(endpoint)
+                .timeout(java.time.Duration.ofSeconds(10)).header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build();
+        var response = barkHttp.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200 || barkJson.readTree(response.body()).path("code").asInt() != 200) {
+            throw new java.io.IOException("Bark rejected the notification");
+        }
     }
 
 }

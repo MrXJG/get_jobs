@@ -9,9 +9,15 @@ import { Label } from '@/components/ui/label'
 import PageHeader from '@/app/components/PageHeader'
 import { API_BASE } from '@/lib/api'
 
+const configEndpoint = process.env.NODE_ENV === 'development' ? `${API_BASE}/api/config` : '/api/config'
+
 export default function EnvConfig() {
   const [envConfig, setEnvConfig] = useState({
     hookUrl: '',
+    provider: 'wechat',
+    barkServer: '',
+    barkKey: '',
+    barkKeySet: false,
     baseUrl: '',
     apiKey: '',
     model: '',
@@ -28,7 +34,7 @@ export default function EnvConfig() {
   const fetchConfig = async () => {
     try {
       setLoading(true)
-      const response = await fetch(`${API_BASE}/api/config`, {
+      const response = await fetch(configEndpoint, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -43,6 +49,10 @@ export default function EnvConfig() {
 
       if (result.success && result.data) {
         setEnvConfig({
+          provider: result.data.BOT_PROVIDER === 'bark' ? 'bark' : 'wechat',
+          barkServer: result.data.BARK_SERVER_URL || '',
+          barkKey: '',
+          barkKeySet: result.data.BARK_DEVICE_KEY_SET === 'true',
           hookUrl: result.data.HOOK_URL || '',
           baseUrl: result.data.BASE_URL || '',
           apiKey: result.data.API_KEY || '',
@@ -72,13 +82,16 @@ export default function EnvConfig() {
 
       const configMap = {
         HOOK_URL: envConfig.hookUrl,
+        BOT_PROVIDER: envConfig.provider,
+        BARK_SERVER_URL: envConfig.barkServer.trim(),
+        ...(envConfig.barkKey.trim() ? { BARK_DEVICE_KEY: envConfig.barkKey.trim() } : {}),
         BASE_URL: envConfig.baseUrl,
         API_KEY: envConfig.apiKey,
         MODEL: envConfig.model,
         BOT_IS_SEND: String(envConfig.botIsSend ?? 0),
       }
 
-      const response = await fetch(`${API_BASE}/api/config`, {
+      const response = await fetch(configEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -94,6 +107,7 @@ export default function EnvConfig() {
 
       if (result.success) {
         if (!silent) {
+          setEnvConfig(current => ({ ...current, barkKeySet: current.barkKeySet || !!current.barkKey.trim(), barkKey: '' }))
           setSaveResult({ success: true, message: '保存成功' })
           setShowSaveDialog(true)
         }
@@ -108,6 +122,22 @@ export default function EnvConfig() {
       }
     } finally {
       setSaving(false)
+    }
+  }
+
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState('')
+  const testBark = async () => {
+    setTesting(true)
+    setTestResult('')
+    try {
+      const response = await fetch(`${configEndpoint}/bark/test`, { method: 'POST' })
+      const result = await response.json()
+      setTestResult(result.message)
+    } catch {
+      setTestResult('无法发送测试通知，请检查 GetJobs 服务')
+    } finally {
+      setTesting(false)
     }
   }
 
@@ -137,20 +167,21 @@ export default function EnvConfig() {
       )}
 
       <div className="space-y-6">
-        {/* 企业微信 Webhook */}
+        {/* 消息通知 */}
         <Card className="animate-in fade-in slide-in-from-bottom-5 duration-700">
           <CardHeader className="flex items-start gap-4">
             <div className="min-w-0 space-y-2">
               <CardTitle className="flex items-center gap-2">
                 <BiLinkExternal className="text-primary" />
-                企业微信 Webhook
+                消息通知
               </CardTitle>
-              <CardDescription>配置企业微信群机器人，用于接收通知消息</CardDescription>
+              <CardDescription>选择通知渠道并填写接收地址</CardDescription>
             </div>
             <div>
               <button
                 type="button"
-                aria-label="企业微信发送开关"
+                aria-label="消息通知开关"
+                aria-pressed={!!envConfig.botIsSend}
                 onClick={() => setEnvConfig({ ...envConfig, botIsSend: envConfig.botIsSend ? 0 : 1 })}
                 className={`relative inline-flex h-7 w-14 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400/40 border border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,.25)] ${envConfig.botIsSend ? 'bg-emerald-500/80 hover:bg-emerald-500' : 'bg-white/10 hover:bg-white/15'}`}
               >
@@ -161,6 +192,33 @@ export default function EnvConfig() {
             </div>
           </CardHeader>
           <CardContent>
+            <div className="space-y-2 mb-4">
+              <Label htmlFor="notificationProvider">通知渠道</Label>
+              <select id="notificationProvider" className="w-full rounded-md border bg-background px-3 py-2 text-sm" value={envConfig.provider}
+                onChange={(e) => setEnvConfig({ ...envConfig, provider: e.target.value })}>
+                <option value="wechat">企业微信</option>
+                <option value="bark">Bark</option>
+              </select>
+            </div>
+            {envConfig.provider === 'bark' ? (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="barkServer">Bark 服务器地址</Label>
+                  <Input id="barkServer" type="url" placeholder="https://example.com/bark/"
+                    value={envConfig.barkServer} onChange={(e) => setEnvConfig({ ...envConfig, barkServer: e.target.value })} />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="barkKey">设备密钥</Label>
+                  <Input id="barkKey" type="password" autoComplete="new-password"
+                    placeholder={envConfig.barkKeySet ? '已保存，留空保留当前密钥' : '从 Bark App 复制设备密钥'}
+                    value={envConfig.barkKey} onChange={(e) => setEnvConfig({ ...envConfig, barkKey: e.target.value })} />
+                </div>
+                <Button type="button" variant="outline" disabled={testing || saving || loading || !envConfig.barkKeySet} onClick={testBark}>
+                  {testing ? '发送中…' : '测试已保存配置'}
+                </Button>
+                <p role="status" className="text-sm text-muted-foreground">{testResult || '保存配置后，可发送一条测试通知。'}</p>
+              </div>
+            ) : (
             <div className="space-y-2">
               <Label htmlFor="hookUrl">Webhook URL</Label>
               <Input
@@ -174,6 +232,7 @@ export default function EnvConfig() {
                 企业微信群机器人webhook地址，用于接收通知消息
               </p>
             </div>
+            )}
           </CardContent>
         </Card>
 

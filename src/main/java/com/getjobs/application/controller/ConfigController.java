@@ -22,6 +22,22 @@ public class ConfigController {
     @Autowired
     private ConfigService configService;
 
+    @Autowired
+    private com.getjobs.worker.utils.Bot bot;
+
+    @PostMapping("/bark/test")
+    public ResponseEntity<Map<String, Object>> testBark() {
+        try {
+            bot.sendBark("这是一条 GetJobs Bark 测试通知。");
+            return ResponseEntity.ok(Map.of("success", true, "message", "Bark 已接受测试通知"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return ResponseEntity.status(502).body(Map.of("success", false, "message", "测试中断"));
+        } catch (Exception e) {
+            return ResponseEntity.status(502).body(Map.of("success", false, "message", "推送失败，请核对 HTTPS 地址及设备密钥"));
+        }
+    }
+
     /**
      * 获取所有配置
      * @return 配置Map
@@ -34,6 +50,8 @@ public class ConfigController {
             Map<String, String> configs = configService.getAllConfigsAsMap();
 
             response.put("success", true);
+            String barkKey = configs.remove("BARK_DEVICE_KEY");
+            configs.put("BARK_DEVICE_KEY_SET", Boolean.toString(barkKey != null && !barkKey.isBlank()));
             response.put("data", configs);
             response.put("message", "获取配置成功");
 
@@ -57,6 +75,7 @@ public class ConfigController {
         Map<String, Object> response = new HashMap<>();
 
         try {
+            if ("BARK_DEVICE_KEY".equals(key)) return ResponseEntity.notFound().build();
             var config = configService.getConfigByKey(key);
 
             if (config != null) {
